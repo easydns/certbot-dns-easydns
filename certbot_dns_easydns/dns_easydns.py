@@ -55,19 +55,32 @@ class Authenticator(dns_common.DNSAuthenticator):
                 "endpoint": "Endpoint to use for REST API operations",
             },
         )
+        self.main_zone = self.credentials.conf("main_zone")
 
     def _perform(
         self, domain: str, validation_name: str, validation: str
     ) -> None:
+        main_zone = self.main_zone or domain
+        if domain.endswith("." + main_zone):
+            relative_name = validation_name[:-(len(main_zone)+1)]
+        else:
+            relative_name = validation_name
+
         self._get_easydns_client().add_txt_record(
-            domain, validation_name, validation
+            main_zone, relative_name, validation,
         )
 
     def _cleanup(
         self, domain: str, validation_name: str, validation: str
     ) -> None:
+        main_zone = self.main_zone or domain
+        if domain.endswith("." + main_zone):
+            relative_name = validation_name[:-(len(main_zone)+1)]
+        else:
+            relative_name = validation_name
+
         self._get_easydns_client().del_txt_record(
-            domain, validation_name, validation
+            main_zone, relative_name, validation,
         )
 
     def _get_easydns_client(self) -> "_EasyDNSLexiconClient":
@@ -78,6 +91,7 @@ class Authenticator(dns_common.DNSAuthenticator):
             self.credentials.conf("userkey"),
             self.credentials.conf("endpoint"),
             self.ttl,
+            self.credentials.conf("main_zone"),
         )
 
 
@@ -92,6 +106,7 @@ class _EasyDNSLexiconClient(dns_common_lexicon.LexiconClient):
         userkey: str,
         endpoint: str = None,
         ttl: int = None,
+        main_zone: Optional[str] = None,
     ) -> None:
         logger.debug("creating EasyDNS client")
         super().__init__()
@@ -99,6 +114,8 @@ class _EasyDNSLexiconClient(dns_common_lexicon.LexiconClient):
         self.ttl = ttl or 60
         self.usertoken = usertoken
         self.userkey = userkey
+        self.main_zone = main_zone.rstrip(".") if main_zone else None
+        logger.debug("EasyDNS main zone override: %s", self.main_zone)
         config = dns_common_lexicon.build_lexicon_config(
             "easydns",
             {"ttl": self.ttl},
@@ -106,6 +123,7 @@ class _EasyDNSLexiconClient(dns_common_lexicon.LexiconClient):
                 "auth_username": self.usertoken,
                 "auth_token": self.userkey,
                 "api_endpoint": self.endpoint,
+                **({"domain": self.main_zone} if self.main_zone else {}),
             },
         )
         self.provider = easydns.Provider(config)
